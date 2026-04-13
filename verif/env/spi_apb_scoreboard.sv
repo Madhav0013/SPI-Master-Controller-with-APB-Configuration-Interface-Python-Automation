@@ -2,8 +2,8 @@ class spi_apb_scoreboard extends uvm_component;
 
     `uvm_component_utils(spi_apb_scoreboard)
 
-    uvm_analysis_imp_decl(_apb)
-    uvm_analysis_imp_decl(_spi)
+    `uvm_analysis_imp_decl(_apb)
+    `uvm_analysis_imp_decl(_spi)
     uvm_analysis_imp_apb #(apb_seq_item, spi_apb_scoreboard) apb_imp;
     uvm_analysis_imp_spi #(spi_seq_item, spi_apb_scoreboard) spi_imp;
 
