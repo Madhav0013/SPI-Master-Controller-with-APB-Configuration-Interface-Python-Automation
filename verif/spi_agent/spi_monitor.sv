@@ -4,9 +4,7 @@ class spi_monitor extends uvm_monitor;
     virtual spi_if vif;
     uvm_analysis_port #(spi_seq_item) ap;
 
-    // Programmable response data (set by test before each transaction)
     bit [31:0] miso_response = 32'hA5A5_A5A5;
-    bit        lsb_first_mode = 1'b0;
 
     function new(string name = "spi_monitor", uvm_component parent = null);
         super.new(name, parent);
@@ -23,20 +21,19 @@ class spi_monitor extends uvm_monitor;
         fork
             monitor_spi();
             drive_miso_slave();
-        join
+        join_none
     endtask
 
     task monitor_spi();
         bit [31:0] captured_mosi;
         int bit_count;
+        spi_seq_item txn;
 
         forever begin
-            // Wait for ss_n falling (start of transaction)
             @(negedge vif.ss_n);
             captured_mosi = 32'h0;
             bit_count = 0;
 
-            // Sample MOSI on each SCLK edge until ss_n rises
             while (!vif.ss_n) begin
                 @(posedge vif.sclk or posedge vif.ss_n);
                 if (!vif.ss_n) begin
@@ -45,18 +42,14 @@ class spi_monitor extends uvm_monitor;
                 end
             end
 
-            // Publish captured transaction
-            begin
-                spi_seq_item txn = spi_seq_item::type_id::create("spi_txn");
-                txn.mosi_data = captured_mosi;
-                txn.num_bits  = bit_count;
-                `uvm_info("SPI_MON", $sformatf("Captured: %s", txn.convert2string()), UVM_HIGH)
-                ap.write(txn);
-            end
+            txn = spi_seq_item::type_id::create("spi_txn");
+            txn.mosi_data = captured_mosi;
+            txn.num_bits  = bit_count;
+            `uvm_info("SPI_MON", $sformatf("Captured: %s", txn.convert2string()), UVM_HIGH)
+            ap.write(txn);
         end
     endtask
 
-    // Simple slave responder: shifts out miso_response on each SCLK falling edge
     task drive_miso_slave();
         bit [31:0] shift_reg;
         int bit_idx;

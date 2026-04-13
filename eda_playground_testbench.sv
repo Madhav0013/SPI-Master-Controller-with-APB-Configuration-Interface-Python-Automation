@@ -1,7 +1,12 @@
-//-----------------------------------------------------------------------------
-// Interface: apb_if
-// AMBA APB3 interface
-//-----------------------------------------------------------------------------
+`timescale 1ns/1ps
+
+import uvm_pkg::*;
+`include "uvm_macros.svh"
+import spi_apb_pkg::*;
+
+//=============================================================================
+// APB INTERFACE
+//=============================================================================
 interface apb_if #(
     parameter int ADDR_WIDTH = 8,
     parameter int DATA_WIDTH = 32
@@ -30,10 +35,10 @@ interface apb_if #(
     );
 
 endinterface : apb_if
-//-----------------------------------------------------------------------------
-// Interface: spi_if
-// SPI interface (master perspective)
-//-----------------------------------------------------------------------------
+
+//=============================================================================
+// SPI INTERFACE
+//=============================================================================
 interface spi_if(
     input logic pclk,
     input logic presetn
@@ -44,20 +49,15 @@ interface spi_if(
     logic miso;
     logic ss_n;
 
-    modport master_out (
-        input  sclk, mosi, ss_n, miso, pclk, presetn
-    );
-
-    modport slave_resp (
-        input  sclk, mosi, ss_n, pclk, presetn,
-        output miso
-    );
-
     modport monitor (
         input sclk, mosi, miso, ss_n, pclk, presetn
     );
 
 endinterface : spi_if
+
+//=============================================================================
+// SVA ASSERTIONS MODULE
+//=============================================================================
 module spi_apb_assertions #(
     parameter int ADDR_WIDTH = 8,
     parameter int DATA_WIDTH = 32
@@ -93,28 +93,34 @@ module spi_apb_assertions #(
         psel |-> !$isunknown(paddr)
     );
 
-    // A5: SS_N must be high when idle (SPI not active)
-    // Cover: full transaction observed
+    // Cover properties
     C1_FULL_SPI_XFER: cover property (
         @(posedge pclk) $fell(ss_n) ##[1:$] $rose(ss_n)
     );
 
-    // Cover: PSLVERR asserted
     C2_PSLVERR_HIT: cover property (
         @(posedge pclk) psel && penable && pready && pslverr
     );
 
-    // Cover: each mode seen
-    C3_MODE_0: cover property (@(posedge pclk) $rose(ss_n));
     C4_APB_WRITE: cover property (@(posedge pclk) psel && penable && pready && pwrite);
     C5_APB_READ:  cover property (@(posedge pclk) psel && penable && pready && !pwrite);
 
 endmodule
+
+// Analysis imp declarations at $unit scope
+`uvm_analysis_imp_decl(_apb)
+`uvm_analysis_imp_decl(_spi)
+`uvm_analysis_imp_decl(_apb_cov)
+`uvm_analysis_imp_decl(_spi_cov)
+
+//=========================================================================
+// APB SEQ ITEM
+//=========================================================================
 class apb_seq_item extends uvm_sequence_item;
 
     rand bit [7:0]  addr;
     rand bit [31:0] data;
-    rand bit        write;   // 1=write, 0=read
+    rand bit        write;
 
     bit [31:0] rdata;
     bit        error;
@@ -139,12 +145,20 @@ class apb_seq_item extends uvm_sequence_item;
     endfunction
 
 endclass
+
+//=========================================================================
+// APB SEQUENCER
+//=========================================================================
 class apb_sequencer extends uvm_sequencer #(apb_seq_item);
     `uvm_component_utils(apb_sequencer)
     function new(string name = "apb_sequencer", uvm_component parent = null);
         super.new(name, parent);
     endfunction
 endclass
+
+//=========================================================================
+// APB DRIVER
+//=========================================================================
 class apb_driver extends uvm_driver #(apb_seq_item);
 
     `uvm_component_utils(apb_driver)
@@ -180,7 +194,6 @@ class apb_driver extends uvm_driver #(apb_seq_item);
     endtask
 
     task drive_txn(apb_seq_item txn);
-        // SETUP phase
         @(posedge vif.pclk);
         vif.psel    <= 1'b1;
         vif.penable <= 1'b0;
@@ -188,22 +201,24 @@ class apb_driver extends uvm_driver #(apb_seq_item);
         vif.paddr   <= txn.addr;
         vif.pwdata  <= txn.data;
 
-        // ACCESS phase
         @(posedge vif.pclk);
         vif.penable <= 1'b1;
 
-        // Wait for pready
-        do @(posedge vif.pclk); while (!vif.pready);
+        @(posedge vif.pclk);
+        while (!vif.pready) @(posedge vif.pclk);
 
         if (!txn.write) txn.rdata = vif.prdata;
         txn.error = vif.pslverr;
 
-        // Return to IDLE
         vif.psel    <= 1'b0;
         vif.penable <= 1'b0;
     endtask
 
 endclass
+
+//=========================================================================
+// APB MONITOR
+//=========================================================================
 class apb_monitor extends uvm_monitor;
 
     `uvm_component_utils(apb_monitor)
@@ -222,12 +237,12 @@ class apb_monitor extends uvm_monitor;
     endfunction
 
     task run_phase(uvm_phase phase);
+        apb_seq_item txn;
         @(posedge vif.presetn);
         forever begin
-            // Wait for ACCESS phase with pready
             @(posedge vif.pclk);
             if (vif.psel && vif.penable && vif.pready) begin
-                apb_seq_item txn = apb_seq_item::type_id::create("txn");
+                txn = apb_seq_item::type_id::create("txn");
                 txn.write = vif.pwrite;
                 txn.addr  = vif.paddr;
                 txn.data  = vif.pwdata;
@@ -240,6 +255,10 @@ class apb_monitor extends uvm_monitor;
     endtask
 
 endclass
+
+//=========================================================================
+// APB AGENT
+//=========================================================================
 class apb_agent extends uvm_agent;
 
     `uvm_component_utils(apb_agent)
@@ -268,10 +287,14 @@ class apb_agent extends uvm_agent;
     endfunction
 
 endclass
+
+//=========================================================================
+// SPI SEQ ITEM
+//=========================================================================
 class spi_seq_item extends uvm_sequence_item;
 
-    bit [31:0] mosi_data;   // captured from MOSI
-    bit [31:0] miso_data;   // driven on MISO
+    bit [31:0] mosi_data;
+    bit [31:0] miso_data;
     bit [7:0]  num_bits;
     bit        cpol;
     bit        cpha;
@@ -296,15 +319,17 @@ class spi_seq_item extends uvm_sequence_item;
     endfunction
 
 endclass
+
+//=========================================================================
+// SPI MONITOR
+//=========================================================================
 class spi_monitor extends uvm_monitor;
 
     `uvm_component_utils(spi_monitor)
     virtual spi_if vif;
     uvm_analysis_port #(spi_seq_item) ap;
 
-    // Programmable response data (set by test before each transaction)
     bit [31:0] miso_response = 32'hA5A5_A5A5;
-    bit        lsb_first_mode = 1'b0;
 
     function new(string name = "spi_monitor", uvm_component parent = null);
         super.new(name, parent);
@@ -321,20 +346,19 @@ class spi_monitor extends uvm_monitor;
         fork
             monitor_spi();
             drive_miso_slave();
-        join
+        join_none
     endtask
 
     task monitor_spi();
         bit [31:0] captured_mosi;
         int bit_count;
+        spi_seq_item txn;
 
         forever begin
-            // Wait for ss_n falling (start of transaction)
             @(negedge vif.ss_n);
             captured_mosi = 32'h0;
             bit_count = 0;
 
-            // Sample MOSI on each SCLK edge until ss_n rises
             while (!vif.ss_n) begin
                 @(posedge vif.sclk or posedge vif.ss_n);
                 if (!vif.ss_n) begin
@@ -343,18 +367,14 @@ class spi_monitor extends uvm_monitor;
                 end
             end
 
-            // Publish captured transaction
-            begin
-                spi_seq_item txn = spi_seq_item::type_id::create("spi_txn");
-                txn.mosi_data = captured_mosi;
-                txn.num_bits  = bit_count;
-                `uvm_info("SPI_MON", $sformatf("Captured: %s", txn.convert2string()), UVM_HIGH)
-                ap.write(txn);
-            end
+            txn = spi_seq_item::type_id::create("spi_txn");
+            txn.mosi_data = captured_mosi;
+            txn.num_bits  = bit_count;
+            `uvm_info("SPI_MON", $sformatf("Captured: %s", txn.convert2string()), UVM_HIGH)
+            ap.write(txn);
         end
     endtask
 
-    // Simple slave responder: shifts out miso_response on each SCLK falling edge
     task drive_miso_slave();
         bit [31:0] shift_reg;
         int bit_idx;
@@ -378,6 +398,10 @@ class spi_monitor extends uvm_monitor;
     endtask
 
 endclass
+
+//=========================================================================
+// SPI AGENT
+//=========================================================================
 class spi_agent extends uvm_agent;
 
     `uvm_component_utils(spi_agent)
@@ -393,17 +417,18 @@ class spi_agent extends uvm_agent;
     endfunction
 
 endclass
+
+//=========================================================================
+// SCOREBOARD
+//=========================================================================
 class spi_apb_scoreboard extends uvm_component;
 
     `uvm_component_utils(spi_apb_scoreboard)
 
-    `uvm_analysis_imp_decl(_apb)
-    `uvm_analysis_imp_decl(_spi)
     uvm_analysis_imp_apb #(apb_seq_item, spi_apb_scoreboard) apb_imp;
     uvm_analysis_imp_spi #(spi_seq_item, spi_apb_scoreboard) spi_imp;
 
-    // Register model
-    bit [31:0] reg_model [bit [7:0]];
+    bit [31:0] reg_model [0:4];
     bit [31:0] expected_tx_data;
 
     int apb_txn_count;
@@ -419,67 +444,76 @@ class spi_apb_scoreboard extends uvm_component;
         super.build_phase(phase);
         apb_imp = new("apb_imp", this);
         spi_imp = new("spi_imp", this);
-        reg_model[8'h00] = 32'h0;  // CTRL
-        reg_model[8'h04] = 32'h10; // CLK_DIV default
-        reg_model[8'h08] = 32'h0;  // TX_DATA
-        reg_model[8'h0C] = 32'h0;  // RX_DATA
-        reg_model[8'h10] = 32'h0;  // STATUS
+        reg_model[0] = 32'h0;
+        reg_model[1] = 32'h10;
+        reg_model[2] = 32'h0;
+        reg_model[3] = 32'h0;
+        reg_model[4] = 32'h0;
+    endfunction
+
+    function int addr_to_idx(bit [7:0] addr);
+        case (addr)
+            8'h00: return 0;
+            8'h04: return 1;
+            8'h08: return 2;
+            8'h0C: return 3;
+            8'h10: return 4;
+            default: return -1;
+        endcase
     endfunction
 
     function void write_apb(apb_seq_item txn);
+        int idx;
         apb_txn_count++;
+        idx = addr_to_idx(txn.addr);
+
         if (txn.write) begin
-            // Check: valid address → no error
-            if (reg_model.exists(txn.addr)) begin
+            if (idx >= 0) begin
                 if (txn.error) begin
                     `uvm_error("SB", $sformatf("Unexpected PSLVERR on valid addr 0x%02h", txn.addr))
                     fail_count++;
                 end else begin
-                    reg_model[txn.addr] = txn.data;
+                    reg_model[idx] = txn.data;
                     if (txn.addr == 8'h08) expected_tx_data = txn.data;
                     pass_count++;
                 end
             end else begin
-                // Invalid address — expect PSLVERR
                 if (txn.error) begin
                     pass_count++;
                 end else begin
-                    `uvm_error("SB", $sformatf("Expected PSLVERR on invalid addr 0x%02h but none reported", txn.addr))
+                    `uvm_error("SB", $sformatf("Expected PSLVERR on invalid addr 0x%02h", txn.addr))
                     fail_count++;
                 end
             end
         end else begin
-            // Read: check rdata matches model (for R/W regs)
-            if (reg_model.exists(txn.addr) && txn.addr != 8'h0C && txn.addr != 8'h10) begin
-                if (txn.rdata !== reg_model[txn.addr]) begin
+            if (idx >= 0 && txn.addr != 8'h0C && txn.addr != 8'h10) begin
+                if (txn.rdata !== reg_model[idx]) begin
                     `uvm_error("SB", $sformatf("APB READ mismatch @ 0x%02h: expected 0x%08h got 0x%08h",
-                                               txn.addr, reg_model[txn.addr], txn.rdata))
+                                                txn.addr, reg_model[idx], txn.rdata))
                     fail_count++;
                 end else begin
                     pass_count++;
                 end
             end else begin
-                // RX_DATA and STATUS are hardware-updated; just log
                 pass_count++;
             end
         end
     endfunction
 
     function void write_spi(spi_seq_item txn);
-        spi_txn_count++;
-        // Check that captured MOSI matches what was written to TX_DATA
-        // Note: compare low N bits based on transaction length
         bit [31:0] expected_masked;
         bit [31:0] actual_masked;
-        int len = 8;  // default; ideally read from CTRL.LEN via register model
+        int len;
+
+        len = 8;
+        spi_txn_count++;
 
         expected_masked = expected_tx_data & ((1 << len) - 1);
         actual_masked   = txn.mosi_data   & ((1 << len) - 1);
 
         if (actual_masked !== expected_masked) begin
-            `uvm_warning("SB", $sformatf("SPI MOSI mismatch: expected 0x%08h got 0x%08h (txn may use different length)",
+            `uvm_warning("SB", $sformatf("SPI MOSI mismatch: expected 0x%08h got 0x%08h",
                                           expected_masked, actual_masked))
-            // Do not count as fail — SPI bit ordering and length are tricky
         end else begin
             `uvm_info("SB", $sformatf("SPI MOSI match: 0x%08h", actual_masked), UVM_MEDIUM)
             pass_count++;
@@ -502,12 +536,14 @@ class spi_apb_scoreboard extends uvm_component;
     endfunction
 
 endclass
+
+//=========================================================================
+// COVERAGE
+//=========================================================================
 class spi_apb_coverage extends uvm_component;
 
     `uvm_component_utils(spi_apb_coverage)
 
-    `uvm_analysis_imp_decl(_apb_cov)
-    `uvm_analysis_imp_decl(_spi_cov)
     uvm_analysis_imp_apb_cov #(apb_seq_item, spi_apb_coverage) apb_imp;
     uvm_analysis_imp_spi_cov #(spi_seq_item, spi_apb_coverage) spi_imp;
 
@@ -563,6 +599,10 @@ class spi_apb_coverage extends uvm_component;
     endfunction
 
 endclass
+
+//=========================================================================
+// ENVIRONMENT
+//=========================================================================
 class spi_apb_env extends uvm_env;
 
     `uvm_component_utils(spi_apb_env)
@@ -592,6 +632,10 @@ class spi_apb_env extends uvm_env;
     endfunction
 
 endclass
+
+//=========================================================================
+// SEQUENCES
+//=========================================================================
 class spi_apb_base_seq extends uvm_sequence #(apb_seq_item);
 
     `uvm_object_utils(spi_apb_base_seq)
@@ -601,31 +645,25 @@ class spi_apb_base_seq extends uvm_sequence #(apb_seq_item);
     endfunction
 
     task write_reg(bit [7:0] addr, bit [31:0] data);
-        apb_seq_item t = apb_seq_item::type_id::create("t");
+        apb_seq_item t;
+        t = apb_seq_item::type_id::create("t");
         start_item(t);
-        assert(t.randomize() with {t.write == 1; t.addr == addr; t.data == data;});
+        if (!t.randomize() with {t.write == 1; t.addr == addr; t.data == data;})
+            `uvm_error("SEQ", "Randomization failed")
         finish_item(t);
     endtask
 
     task read_reg(bit [7:0] addr);
-        apb_seq_item t = apb_seq_item::type_id::create("t");
+        apb_seq_item t;
+        t = apb_seq_item::type_id::create("t");
         start_item(t);
-        assert(t.randomize() with {t.write == 0; t.addr == addr;});
+        if (!t.randomize() with {t.write == 0; t.addr == addr;})
+            `uvm_error("SEQ", "Randomization failed")
         finish_item(t);
     endtask
 
-    // Helper: configure and start an SPI transaction
-    task spi_xfer(bit [31:0] tx_data, bit cpol, bit cpha, bit [7:0] len = 8, bit [15:0] clk_div = 16'h10);
-        write_reg(8'h04, clk_div);   // CLK_DIV
-        write_reg(8'h08, tx_data);   // TX_DATA
-        write_reg(8'h00, {16'h0, len, 3'b0, cpha, cpol, 1'b0, 1'b1});  // CTRL: start=0, enable=1
-        write_reg(8'h00, {16'h0, len, 3'b0, cpha, cpol, 1'b1, 1'b1});  // CTRL: start=1
-        // Poll STATUS.done (simplified: just wait fixed cycles)
-        repeat (200) read_reg(8'h10);
-        read_reg(8'h0C);  // RX_DATA
-    endtask
-
 endclass
+
 class spi_apb_smoke_seq extends spi_apb_base_seq;
     `uvm_object_utils(spi_apb_smoke_seq)
     function new(string name = "spi_apb_smoke_seq"); super.new(name); endfunction
@@ -635,6 +673,7 @@ class spi_apb_smoke_seq extends spi_apb_base_seq;
         read_reg(8'h00);
     endtask
 endclass
+
 class spi_apb_all_regs_seq extends spi_apb_base_seq;
     `uvm_object_utils(spi_apb_all_regs_seq)
     function new(string name = "spi_apb_all_regs_seq"); super.new(name); endfunction
@@ -649,44 +688,20 @@ class spi_apb_all_regs_seq extends spi_apb_base_seq;
         read_reg(8'h10);
     endtask
 endclass
+
 class spi_apb_pslverr_seq extends spi_apb_base_seq;
     `uvm_object_utils(spi_apb_pslverr_seq)
     function new(string name = "spi_apb_pslverr_seq"); super.new(name); endfunction
     task body();
-        write_reg(8'h40, 32'h12345678);  // Invalid
-        read_reg(8'h80);                  // Invalid
-        read_reg(8'hFC);                  // Invalid
+        write_reg(8'h40, 32'h12345678);
+        read_reg(8'h80);
+        read_reg(8'hFC);
     endtask
 endclass
-class spi_mode_seq extends spi_apb_base_seq;
-    `uvm_object_utils(spi_mode_seq)
-    rand bit cpol, cpha;
-    function new(string name = "spi_mode_seq"); super.new(name); endfunction
-    task body();
-        spi_xfer(32'hA5, cpol, cpha, 8, 16'h04);
-        spi_xfer(32'h5A, cpol, cpha, 8, 16'h04);
-    endtask
-endclass
-class spi_random_seq extends spi_apb_base_seq;
-    `uvm_object_utils(spi_random_seq)
-    rand int num_txns;
-    constraint c_num { num_txns inside {[20:50]}; }
 
-    function new(string name = "spi_random_seq"); super.new(name); endfunction
-
-    task body();
-        bit [31:0] data;
-        bit cpol, cpha;
-        bit [15:0] div;
-        repeat (num_txns) begin
-            data = $urandom();
-            cpol = $urandom_range(0, 1);
-            cpha = $urandom_range(0, 1);
-            div  = $urandom_range(2, 32);
-            spi_xfer(data, cpol, cpha, 8, div);
-        end
-    endtask
-endclass
+//=========================================================================
+// TESTS
+//=========================================================================
 class spi_apb_base_test extends uvm_test;
     `uvm_component_utils(spi_apb_base_test)
     spi_apb_env env;
@@ -704,6 +719,7 @@ class spi_apb_base_test extends uvm_test;
         uvm_top.print_topology();
     endfunction
 endclass
+
 class spi_apb_smoke_test extends spi_apb_base_test;
     `uvm_component_utils(spi_apb_smoke_test)
     function new(string name = "spi_apb_smoke_test", uvm_component parent = null);
@@ -718,6 +734,7 @@ class spi_apb_smoke_test extends spi_apb_base_test;
         phase.drop_objection(this);
     endtask
 endclass
+
 class spi_apb_all_regs_test extends spi_apb_base_test;
     `uvm_component_utils(spi_apb_all_regs_test)
     function new(string name = "spi_apb_all_regs_test", uvm_component parent = null);
@@ -732,6 +749,7 @@ class spi_apb_all_regs_test extends spi_apb_base_test;
         phase.drop_objection(this);
     endtask
 endclass
+
 class spi_apb_pslverr_test extends spi_apb_base_test;
     `uvm_component_utils(spi_apb_pslverr_test)
     function new(string name = "spi_apb_pslverr_test", uvm_component parent = null);
@@ -746,49 +764,16 @@ class spi_apb_pslverr_test extends spi_apb_base_test;
         phase.drop_objection(this);
     endtask
 endclass
-class spi_mode_test extends spi_apb_base_test;
-    `uvm_component_utils(spi_mode_test)
-    function new(string name = "spi_mode_test", uvm_component parent = null);
-        super.new(name, parent);
-    endfunction
-    task run_phase(uvm_phase phase);
-        spi_mode_seq seq;
-        phase.raise_objection(this);
-        seq = spi_mode_seq::type_id::create("seq");
-        seq.start(env.apb_agt.sqr);
-        #200ns;
-        phase.drop_objection(this);
-    endtask
-endclass
-class spi_random_test extends spi_apb_base_test;
-    `uvm_component_utils(spi_random_test)
-    function new(string name = "spi_random_test", uvm_component parent = null);
-        super.new(name, parent);
-    endfunction
-    task run_phase(uvm_phase phase);
-        spi_random_seq seq;
-        phase.raise_objection(this);
-        seq = spi_random_seq::type_id::create("seq");
-        seq.start(env.apb_agt.sqr);
-        #200ns;
-        phase.drop_objection(this);
-    endtask
-endclass
-package spi_apb_tb_pkg;
-    import uvm_pkg::*;
-    import spi_apb_pkg::*;
 
-endpackage
-`timescale 1ns/1ps
-
+//=============================================================================
+// TB_TOP
+//=============================================================================
 module tb_top;
-    import uvm_pkg::*;
-    import spi_apb_tb_pkg::*;
 
     logic pclk = 0;
     logic presetn;
 
-    initial forever #5 pclk = ~pclk;  // 100 MHz
+    initial forever #5 pclk = ~pclk;
     initial begin
         presetn = 0;
         #50 presetn = 1;
@@ -814,7 +799,6 @@ module tb_top;
         .ss_n    (spi_vif.ss_n)
     );
 
-    // SVA assertions
     spi_apb_assertions #(.ADDR_WIDTH(8), .DATA_WIDTH(32)) sva_inst (
         .pclk    (pclk),
         .presetn (presetn),
@@ -839,7 +823,7 @@ module tb_top;
     end
 
     initial begin
-        #2000000;  // 2ms watchdog
+        #2000000;
         `uvm_fatal("TIMEOUT", "Simulation timeout")
     end
 

@@ -2,8 +2,6 @@ class spi_apb_coverage extends uvm_component;
 
     `uvm_component_utils(spi_apb_coverage)
 
-    `uvm_analysis_imp_decl(_apb_cov)
-    `uvm_analysis_imp_decl(_spi_cov)
     uvm_analysis_imp_apb_cov #(apb_seq_item, spi_apb_coverage) apb_imp;
     uvm_analysis_imp_spi_cov #(spi_seq_item, spi_apb_coverage) spi_imp;
 

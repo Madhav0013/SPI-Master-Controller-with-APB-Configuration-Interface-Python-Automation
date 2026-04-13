@@ -16,12 +16,12 @@ class apb_monitor extends uvm_monitor;
     endfunction
 
     task run_phase(uvm_phase phase);
+        apb_seq_item txn;
         @(posedge vif.presetn);
         forever begin
-            // Wait for ACCESS phase with pready
             @(posedge vif.pclk);
             if (vif.psel && vif.penable && vif.pready) begin
-                apb_seq_item txn = apb_seq_item::type_id::create("txn");
+                txn = apb_seq_item::type_id::create("txn");
                 txn.write = vif.pwrite;
                 txn.addr  = vif.paddr;
                 txn.data  = vif.pwdata;

@@ -8,7 +8,7 @@ module tb_top;
     logic pclk = 0;
     logic presetn;
 
-    initial forever #5 pclk = ~pclk;  // 100 MHz
+    initial forever #5 pclk = ~pclk;
     initial begin
         presetn = 0;
         #50 presetn = 1;
@@ -34,7 +34,6 @@ module tb_top;
         .ss_n    (spi_vif.ss_n)
     );
 
-    // SVA assertions
     spi_apb_assertions #(.ADDR_WIDTH(8), .DATA_WIDTH(32)) sva_inst (
         .pclk    (pclk),
         .presetn (presetn),
@@ -59,7 +58,7 @@ module tb_top;
     end
 
     initial begin
-        #2000000;  // 2ms watchdog
+        #2000000;
         `uvm_fatal("TIMEOUT", "Simulation timeout")
     end
 

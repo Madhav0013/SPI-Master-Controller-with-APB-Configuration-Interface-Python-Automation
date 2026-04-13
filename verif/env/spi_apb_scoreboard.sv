@@ -2,13 +2,10 @@ class spi_apb_scoreboard extends uvm_component;
 
     `uvm_component_utils(spi_apb_scoreboard)
 
-    `uvm_analysis_imp_decl(_apb)
-    `uvm_analysis_imp_decl(_spi)
     uvm_analysis_imp_apb #(apb_seq_item, spi_apb_scoreboard) apb_imp;
     uvm_analysis_imp_spi #(spi_seq_item, spi_apb_scoreboard) spi_imp;
 
-    // Register model
-    bit [31:0] reg_model [bit [7:0]];
+    bit [31:0] reg_model [0:4];
     bit [31:0] expected_tx_data;
 
     int apb_txn_count;
@@ -24,67 +21,76 @@ class spi_apb_scoreboard extends uvm_component;
         super.build_phase(phase);
         apb_imp = new("apb_imp", this);
         spi_imp = new("spi_imp", this);
-        reg_model[8'h00] = 32'h0;  // CTRL
-        reg_model[8'h04] = 32'h10; // CLK_DIV default
-        reg_model[8'h08] = 32'h0;  // TX_DATA
-        reg_model[8'h0C] = 32'h0;  // RX_DATA
-        reg_model[8'h10] = 32'h0;  // STATUS
+        reg_model[0] = 32'h0;
+        reg_model[1] = 32'h10;
+        reg_model[2] = 32'h0;
+        reg_model[3] = 32'h0;
+        reg_model[4] = 32'h0;
+    endfunction
+
+    function int addr_to_idx(bit [7:0] addr);
+        case (addr)
+            8'h00: return 0;
+            8'h04: return 1;
+            8'h08: return 2;
+            8'h0C: return 3;
+            8'h10: return 4;
+            default: return -1;
+        endcase
     endfunction
 
     function void write_apb(apb_seq_item txn);
+        int idx;
         apb_txn_count++;
+        idx = addr_to_idx(txn.addr);
+
         if (txn.write) begin
-            // Check: valid address → no error
-            if (reg_model.exists(txn.addr)) begin
+            if (idx >= 0) begin
                 if (txn.error) begin
                     `uvm_error("SB", $sformatf("Unexpected PSLVERR on valid addr 0x%02h", txn.addr))
                     fail_count++;
                 end else begin
-                    reg_model[txn.addr] = txn.data;
+                    reg_model[idx] = txn.data;
                     if (txn.addr == 8'h08) expected_tx_data = txn.data;
                     pass_count++;
                 end
             end else begin
-                // Invalid address — expect PSLVERR
                 if (txn.error) begin
                     pass_count++;
                 end else begin
-                    `uvm_error("SB", $sformatf("Expected PSLVERR on invalid addr 0x%02h but none reported", txn.addr))
+                    `uvm_error("SB", $sformatf("Expected PSLVERR on invalid addr 0x%02h", txn.addr))
                     fail_count++;
                 end
             end
         end else begin
-            // Read: check rdata matches model (for R/W regs)
-            if (reg_model.exists(txn.addr) && txn.addr != 8'h0C && txn.addr != 8'h10) begin
-                if (txn.rdata !== reg_model[txn.addr]) begin
+            if (idx >= 0 && txn.addr != 8'h0C && txn.addr != 8'h10) begin
+                if (txn.rdata !== reg_model[idx]) begin
                     `uvm_error("SB", $sformatf("APB READ mismatch @ 0x%02h: expected 0x%08h got 0x%08h",
-                                               txn.addr, reg_model[txn.addr], txn.rdata))
+                                                txn.addr, reg_model[idx], txn.rdata))
                     fail_count++;
                 end else begin
                     pass_count++;
                 end
             end else begin
-                // RX_DATA and STATUS are hardware-updated; just log
                 pass_count++;
             end
         end
     endfunction
 
     function void write_spi(spi_seq_item txn);
-        spi_txn_count++;
-        // Check that captured MOSI matches what was written to TX_DATA
-        // Note: compare low N bits based on transaction length
         bit [31:0] expected_masked;
         bit [31:0] actual_masked;
-        int len = 8;  // default; ideally read from CTRL.LEN via register model
+        int len;
+
+        len = 8;
+        spi_txn_count++;
 
         expected_masked = expected_tx_data & ((1 << len) - 1);
         actual_masked   = txn.mosi_data   & ((1 << len) - 1);
 
         if (actual_masked !== expected_masked) begin
-            `uvm_warning("SB", $sformatf("SPI MOSI mismatch: expected 0x%08h got 0x%08h (txn may use different length)",
+            `uvm_warning("SB", $sformatf("SPI MOSI mismatch: expected 0x%08h got 0x%08h",
                                           expected_masked, actual_masked))
-            // Do not count as fail — SPI bit ordering and length are tricky
         end else begin
             `uvm_info("SB", $sformatf("SPI MOSI match: 0x%08h", actual_masked), UVM_MEDIUM)
             pass_count++;

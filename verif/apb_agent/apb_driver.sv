@@ -33,7 +33,6 @@ class apb_driver extends uvm_driver #(apb_seq_item);
     endtask
 
     task drive_txn(apb_seq_item txn);
-        // SETUP phase
         @(posedge vif.pclk);
         vif.psel    <= 1'b1;
         vif.penable <= 1'b0;
@@ -41,17 +40,15 @@ class apb_driver extends uvm_driver #(apb_seq_item);
         vif.paddr   <= txn.addr;
         vif.pwdata  <= txn.data;
 
-        // ACCESS phase
         @(posedge vif.pclk);
         vif.penable <= 1'b1;
 
-        // Wait for pready
-        do @(posedge vif.pclk); while (!vif.pready);
+        @(posedge vif.pclk);
+        while (!vif.pready) @(posedge vif.pclk);
 
         if (!txn.write) txn.rdata = vif.prdata;
         txn.error = vif.pslverr;
 
-        // Return to IDLE
         vif.psel    <= 1'b0;
         vif.penable <= 1'b0;
     endtask

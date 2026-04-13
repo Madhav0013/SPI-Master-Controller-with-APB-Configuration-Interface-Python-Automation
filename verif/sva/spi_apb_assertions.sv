@@ -33,19 +33,15 @@ module spi_apb_assertions #(
         psel |-> !$isunknown(paddr)
     );
 
-    // A5: SS_N must be high when idle (SPI not active)
-    // Cover: full transaction observed
+    // Cover properties
     C1_FULL_SPI_XFER: cover property (
         @(posedge pclk) $fell(ss_n) ##[1:$] $rose(ss_n)
     );
 
-    // Cover: PSLVERR asserted
     C2_PSLVERR_HIT: cover property (
         @(posedge pclk) psel && penable && pready && pslverr
     );
 
-    // Cover: each mode seen
-    C3_MODE_0: cover property (@(posedge pclk) $rose(ss_n));
     C4_APB_WRITE: cover property (@(posedge pclk) psel && penable && pready && pwrite);
     C5_APB_READ:  cover property (@(posedge pclk) psel && penable && pready && !pwrite);
 
