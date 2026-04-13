@@ -1,0 +1,31 @@
+# Simulation artifacts
+*.jou
+*.log
+*.pb
+*.wdb
+*.str
+*.vcd
+*.vpd
+*.fsdb
+.Xil/
+xsim.dir/
+csrc/
+simv*
+ucli.key
+DVEfiles/
+work/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+venv/
+
+# Editor/OS
+*.swp
+*.swo
+*~
+.vscode/
+.DS_Store
+Thumbs.db
